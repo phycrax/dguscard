@@ -227,7 +227,7 @@ pub struct Read(pub u8);
 /// Implemented by all commands. Users are responsible for valid command parameters such as address and length.
 /// - A [`Request`] with the command [`Read`] will be responded with [`Data`][crate::response::Response::Data].
 /// - A [`Request`] with the command [`Write`] will responded with [`Ack`][crate::response::Response::Ack].
-#[allow(private_bounds)]
+#[expect(private_bounds)]
 pub trait Command: Sealed {
     /// Returns the word length for read commands, or `None` for write commands.
     fn wlen(&self) -> Option<u8>;

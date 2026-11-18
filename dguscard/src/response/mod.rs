@@ -291,6 +291,8 @@ impl<'de> Response<'de> {
 
 #[cfg(test)]
 mod tests {
+    use core::assert_matches;
+
     use super::*;
     use crate::Crc;
 
@@ -336,18 +338,15 @@ mod tests {
     fn truncated_frame() {
         // The frame declares 10 bytes of content, but only 2 follow.
         let input = [0x5A, 0xA5, 10, 0x83, 0x12];
-        assert!(matches!(
-            Response::from_bytes(&input, Crc::off()),
-            Err(Error::UnexpectedEnd)
-        ));
+        assert_matches!(Response::from_bytes(&input, Crc::off()), Err(Error::UnexpectedEnd));
     }
 
     #[test]
     fn unknown_cmd() {
         // The curve buffer is write only, so there is no 0x85 response.
-        assert!(matches!(
+        assert_matches!(
             Response::from_content_bytes(&[0x85, 0x00, 1, 0xAA, 0xBB]),
             Err(Error::UnknownCmd)
-        ));
+        );
     }
 }

@@ -3,7 +3,6 @@
 mod route;
 
 use core::cell::Cell;
-use core::convert::Infallible;
 
 use dguscard::request::{Read, Request, Write};
 pub use dguscard::response::Content;
@@ -321,7 +320,7 @@ impl<M: RawMutex, TX: IoWrite> Staged<'_, '_, M, TX> {
 }
 
 impl<'d, M: RawMutex, RX: IoRead> Runner<'d, M, RX> {
-    pub async fn run<R: Router>(&mut self, buf: &mut [u8], router: &mut R) -> Result<Infallible, RunError> {
+    pub async fn run<R: Router>(&mut self, buf: &mut [u8], router: &mut R) -> Result<!, RunError> {
         let _guard = RunGuard::new(self.shared);
         loop {
             let n = self.rx.read(buf).await.map_err(|e| RunError::Io(e.kind()))?;

@@ -12,9 +12,9 @@ pub struct Deserializer<'de> {
 impl Deserializer<'_> {
     /// Takes a fixed size chunk off the front of the input, if there is enough left.
     ///
-    /// Lets the response parser read framing fields without going through `serde`.
+    /// Lets the parsers read framing fields without going through `serde`.
     #[inline]
-    pub(super) fn take_chunk<const N: usize>(&mut self) -> Option<[u8; N]> {
+    pub(crate) fn take_chunk<const N: usize>(&mut self) -> Option<[u8; N]> {
         let (bytes, rest) = self.input.split_first_chunk::<N>()?;
         self.input = rest;
         Some(*bytes)

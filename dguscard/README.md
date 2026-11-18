@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/d/dguscard.svg)](https://crates.io/crates/dguscard)
 [![crates.io](https://img.shields.io/crates/v/dguscard.svg)](https://crates.io/crates/dguscard)
 
-A [`postcard`](https://github.com/jamesmunns/postcard)-inspired, `#![no_std]` request builder and response parser for [DWIN](https://www.dwin-global.com) T5L DGUS displays, with [`serde`](https://serde.rs/) support.
+A [`postcard`](https://github.com/jamesmunns/postcard)-inspired, `#![no_std]` request builder and response parser for [DWIN](https://www.dwin-global.com) T5L DGUS displays, with [`serde`](https://serde.rs/) support. The [`device`](https://docs.rs/dguscard/latest/dguscard/device/index.html) module is the display's side, for simulators and test doubles.
 
 ## Setup
 
@@ -97,6 +97,31 @@ assert_eq!(my_data,
 let msb: u8 = content.take().unwrap();                      // @0x100B half word MSB
 let lsb: u8 = content.take().unwrap();                      // @0x100B half word LSB
 assert_eq!((msb, lsb), (0x10, 0x0B));
+```
+
+### The display's side
+
+[`device`](https://docs.rs/dguscard/latest/dguscard/device/index.html) mirrors the above for whatever stands in for the display, such as a simulator or a test double: it parses requests and builds responses, acks and data alike.
+
+```rust
+// Collect requests as they arrive, CRC enabled.
+let mut acc = device::ArrayAccumulator::<255>::new(Crc::on());
+let FeedResult::Success(request, rest) = acc.feed(rx_bytes) else { return };
+
+match request {
+    device::Request::Write(addr, mut payload) => {
+        let value: u16 = payload.take().unwrap();
+        // Answer with an ack.
+        let frame = device::Response::with_slice(tx_buf, addr, Ack, Crc::on()).unwrap().finalize().unwrap();
+        uart.write(frame);
+    }
+    device::Request::Read(addr, wlen) => {
+        // Answer with the data.
+        let mut response = device::Response::with_slice(tx_buf, addr, Data(wlen), Crc::on()).unwrap();
+        response.push(&0x1234_u16).unwrap();
+        uart.write(response.finalize().unwrap());
+    }
+}
 ```
 
 ## Serde Data Model Support

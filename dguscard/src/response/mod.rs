@@ -8,22 +8,23 @@ use core::fmt::Formatter;
 use serde::Deserialize;
 
 pub use self::accumulator::{Accumulator, ArrayAccumulator, FeedResult, SliceAccumulator};
-use self::deserializer::Deserializer;
-use crate::{Address, CRC_LEN, Checksum, HEADER, MIN_CONTENT_LEN};
+pub(crate) use self::deserializer::Deserializer;
+use crate::{Address, Checksum, frame};
 
-/// Errors that can occur while parsing a response or deserializing its content
+/// Errors that can occur while parsing a response, or a
+/// [`device`](crate::device) request, or deserializing its content
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Error {
-    /// Bad response header
+    /// Bad frame header
     BadHeader,
-    /// Response length is less than the minimum response length
+    /// Frame length is less than the minimum frame length
     BadLen,
-    /// Response does not fit in the accumulator buffer
+    /// Frame does not fit in the accumulator buffer
     FrameTooLarge,
-    /// Response CRC mismatch
+    /// Frame CRC mismatch
     BadCrc,
-    /// Unknown response command
+    /// Unknown command
     UnknownCmd,
     /// Bad ACK in response
     BadAck,
@@ -43,11 +44,11 @@ impl core::fmt::Display for Error {
             f,
             "{}",
             match self {
-                Error::BadHeader => "Bad response header",
-                Error::BadLen => "Response length is less than the minimum response length",
-                Error::FrameTooLarge => "Response does not fit in the accumulator buffer",
-                Error::BadCrc => "Response CRC mismatch",
-                Error::UnknownCmd => "Unknown response command",
+                Error::BadHeader => "Bad frame header",
+                Error::BadLen => "Frame length is less than the minimum frame length",
+                Error::FrameTooLarge => "Frame does not fit in the accumulator buffer",
+                Error::BadCrc => "Frame CRC mismatch",
+                Error::UnknownCmd => "Unknown command",
                 Error::BadAck => "Bad ACK in response",
                 Error::UnexpectedEnd => "Hit the end of the input, expected more data",
                 Error::BadBool => "Found a bool that wasn't 0 or 1",
@@ -202,7 +203,7 @@ impl<'de> Response<'de> {
     /// Pass [`Crc::on()`][crate::Crc::on] or [`Crc::off()`][crate::Crc::off] for
     /// `crc`, matching how the display is configured.
     pub fn take_from_bytes<K: Checksum>(input: &'de [u8], crc: Option<K>) -> Result<(Self, &'de [u8]), Error> {
-        let (input, rest) = Self::extract_content_bytes(input, crc)?;
+        let (input, rest) = frame::split(input, crc)?;
         Ok((Self::from_content_bytes(input)?, rest))
     }
 
@@ -251,41 +252,6 @@ impl<'de> Response<'de> {
                 deserializer,
             }))
         }
-    }
-
-    /// Extracts the command+data part of the response from a byte slice.
-    /// The unused portion (if any) of the byte slice is returned for further usage.
-    /// The byte slice is expected to contain full DGUS response, including header, length, and CRC if enabled.
-    fn extract_content_bytes<K: Checksum>(
-        input: &'de [u8],
-        mut crc: Option<K>,
-    ) -> Result<(&'de [u8], &'de [u8]), Error> {
-        // Strip header from input
-        let input = input.strip_prefix(&u16::to_be_bytes(HEADER)).ok_or(Error::BadHeader)?;
-
-        // Strip length from input
-        let (len, input) = input.split_first().ok_or(Error::UnexpectedEnd)?;
-        let len = *len as usize;
-        let trailer_len = if crc.is_some() { CRC_LEN } else { 0 };
-        if len < MIN_CONTENT_LEN + trailer_len {
-            return Err(Error::BadLen);
-        }
-
-        // Split input with the length, the frame declares more bytes than we got
-        let (input, rest) = input.split_at_checked(len).ok_or(Error::UnexpectedEnd)?;
-
-        // Strip and verify the checksum, which DGUS carries little-endian
-        let input = if let Some(crc) = crc.as_mut() {
-            let (input, trailer) = input.split_last_chunk().ok_or(Error::UnexpectedEnd)?;
-            if u16::from_le_bytes(*trailer) != crc.compute(input) {
-                return Err(Error::BadCrc);
-            }
-            input
-        } else {
-            input
-        };
-
-        Ok((input, rest))
     }
 }
 

@@ -1,5 +1,6 @@
+use crate::frame::{Fed, Framer};
 use crate::response::{Error, Response};
-use crate::{CRC_LEN, Checksum, Crc, HEADER, MIN_CONTENT_LEN};
+use crate::{Checksum, Crc};
 
 /// An [`Accumulator`] that owns a `[u8; N]` buffer.
 ///
@@ -91,10 +92,7 @@ pub type SliceAccumulator<'a, K = Crc> = Accumulator<&'a mut [u8], K>;
 ///
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Accumulator<B: AsRef<[u8]> + AsMut<[u8]>, K: Checksum = Crc> {
-    buf: B,
-    idx: usize,
-    crc: Option<K>,
-    state: FeedState,
+    framer: Framer<B, K>,
 }
 
 /// The result of feeding the accumulator
@@ -108,31 +106,13 @@ pub enum FeedResult<'de, 'a> {
     Success(Response<'de>, &'a [u8]),
 }
 
-/// The internal state of feeding the accumulator.
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-enum FeedState {
-    Empty,
-    Header(bool),
-    Length(u8),
-    Data(u8),
-}
-
-const fn min_content_len(crc: bool) -> usize {
-    MIN_CONTENT_LEN + if crc { CRC_LEN } else { 0 }
-}
-
 impl<const N: usize, K: Checksum> ArrayAccumulator<N, K> {
     /// Create a new accumulator backed by an owned `[u8; N]`.
     ///
     /// Pass [`Crc::on()`] or [`Crc::off()`] for `crc`, matching how the display
     /// is configured, or `Some(..)` to supply your own [`Checksum`].
     pub const fn new(crc: Option<K>) -> Self {
-        Accumulator {
-            buf: [0; N],
-            idx: 0,
-            crc,
-            state: FeedState::Empty,
-        }
+        Self::with_buffer([0; N], crc)
     }
 }
 
@@ -142,12 +122,7 @@ impl<'a, K: Checksum> SliceAccumulator<'a, K> {
     /// Pass [`Crc::on()`] or [`Crc::off()`] for `crc`, matching how the display
     /// is configured, or `Some(..)` to supply your own [`Checksum`].
     pub const fn new(buf: &'a mut [u8], crc: Option<K>) -> Self {
-        Accumulator {
-            buf,
-            idx: 0,
-            crc,
-            state: FeedState::Empty,
-        }
+        Self::with_buffer(buf, crc)
     }
 }
 
@@ -161,95 +136,20 @@ impl<B: AsRef<[u8]> + AsMut<[u8]>, K: Checksum> Accumulator<B, K> {
     /// is configured, or `Some(..)` to supply your own [`Checksum`].
     pub const fn with_buffer(buf: B, crc: Option<K>) -> Self {
         Accumulator {
-            buf,
-            idx: 0,
-            crc,
-            state: FeedState::Empty,
+            framer: Framer::new(buf, crc),
         }
-    }
-
-    /// Reset the accumulator.
-    const fn reset(&mut self) {
-        self.idx = 0;
-        self.state = FeedState::Empty;
     }
 
     /// Appends data to the internal buffer and attempts to grab a [`Response`].
-    pub fn feed<'de, 'a>(&'de mut self, mut input: &'a [u8]) -> FeedResult<'de, 'a> {
-        loop {
-            let Some((&byte, remaining)) = input.split_first() else {
-                break FeedResult::Consumed;
-            };
-
-            input = remaining;
-            break match self.feed_byte(byte) {
-                // Consumed byte, still need more
-                Ok(None) => continue,
-                // Found errors while consummation
-                Err(e) => {
-                    // Reset the accumulator
-                    self.reset();
-                    FeedResult::Error(e, remaining)
-                }
-                // There is a response ready to be grabbed
-                Ok(Some(())) => {
-                    let idx = self.idx;
-                    self.reset();
-                    // Construct the response
-                    match Response::from_content_bytes(&self.buf.as_ref()[..idx]) {
-                        Ok(response) => FeedResult::Success(response, remaining),
-                        Err(e) => FeedResult::Error(e, remaining),
-                    }
-                }
-            };
-        }
-    }
-
-    /// Feeds a single byte to the internal buffer.
-    fn feed_byte(&mut self, byte: u8) -> Result<Option<()>, Error> {
-        self.state = match self.state {
-            FeedState::Empty => {
-                if byte == HEADER.to_be_bytes()[0] {
-                    FeedState::Header(false)
-                } else {
-                    return Err(Error::BadHeader);
-                }
-            }
-            FeedState::Header(false) => {
-                if byte == HEADER.to_be_bytes()[1] {
-                    FeedState::Header(true)
-                } else {
-                    return Err(Error::BadHeader);
-                }
-            }
-            FeedState::Header(true) => {
-                if (byte as usize) < min_content_len(self.crc.is_some()) {
-                    return Err(Error::BadLen);
-                }
-                if byte as usize > self.buf.as_ref().len() {
-                    return Err(Error::FrameTooLarge);
-                }
-                FeedState::Length(byte)
-            }
-            FeedState::Length(length) | FeedState::Data(length) => {
-                // `length` was bounded by the buffer length above, so `idx` stays within it.
-                self.buf.as_mut()[self.idx] = byte;
-                self.idx += 1;
-                FeedState::Data(length - 1)
-            }
-        };
-
-        if let FeedState::Data(0) = self.state {
-            if let Some(crc) = self.crc.as_mut() {
-                let (content, trailer) = self.buf.as_ref()[..self.idx].split_at(self.idx - CRC_LEN);
-                if u16::from_le_bytes([trailer[0], trailer[1]]) != crc.compute(content) {
-                    return Err(Error::BadCrc);
-                }
-                self.idx -= CRC_LEN;
-            }
-            Ok(Some(()))
-        } else {
-            Ok(None)
+    pub fn feed<'de, 'a>(&'de mut self, input: &'a [u8]) -> FeedResult<'de, 'a> {
+        match self.framer.feed(input) {
+            Fed::Consumed => FeedResult::Consumed,
+            Fed::Error(e, remaining) => FeedResult::Error(e, remaining),
+            // Construct the response
+            Fed::Frame(len, remaining) => match Response::from_content_bytes(self.framer.content(len)) {
+                Ok(response) => FeedResult::Success(response, remaining),
+                Err(e) => FeedResult::Error(e, remaining),
+            },
         }
     }
 }
@@ -259,7 +159,7 @@ mod test {
     use serde::{Deserialize, Serialize};
 
     use super::*;
-    use crate::{Address, FRAME_OVERHEAD, MAX_CONTENT_LEN};
+    use crate::{Address, CRC_LEN, FRAME_OVERHEAD, MAX_CONTENT_LEN, MIN_CONTENT_LEN};
 
     const MAX_FRAME_LEN: usize = u8::MAX as usize + FRAME_OVERHEAD;
 

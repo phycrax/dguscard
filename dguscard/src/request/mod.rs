@@ -8,19 +8,20 @@ use core::marker::PhantomData;
 
 use serde::Serialize;
 
-use self::serializer::Serializer;
+pub(crate) use self::serializer::Serializer;
 #[cfg(feature = "heapless")]
 pub use self::storage::HVec;
 pub use self::storage::{Slice, Storage};
 use crate::{Address, Checksum, Crc, FRAME_OVERHEAD, HEADER, MAX_CONTENT_LEN, Sealed};
 
-/// Errors that can occur while building a request
+/// Errors that can occur while building a request, or a
+/// [`device`](crate::device) response
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Error {
-    /// Request buffer is full
+    /// Output buffer is full
     BufferFull,
-    /// Request content is longer than the frame length byte can describe
+    /// Frame content is longer than the frame length byte can describe
     OversizedFrame,
     /// Found an enum discriminant that was > [`u16::MAX`]
     BadEnum,
@@ -36,8 +37,8 @@ impl core::fmt::Display for Error {
             f,
             "{}",
             match self {
-                Error::BufferFull => "Request buffer is full",
-                Error::OversizedFrame => "Request content is longer than the frame length byte can describe",
+                Error::BufferFull => "Output buffer is full",
+                Error::OversizedFrame => "Frame content is longer than the frame length byte can describe",
                 Error::BadEnum => "Found an enum discriminant that was > u16::MAX",
                 Error::Unsupported => "The type is not representable in the DGUS wire format",
                 Error::Serde => "Serde serialization error",

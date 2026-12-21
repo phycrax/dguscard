@@ -31,12 +31,12 @@ ensure_toolchain nightly
 ensure_component nightly rustfmt
 
 cargo_check() {
-  cargo check --all "$@"
-  cargo clippy --all "$@" -- --deny=warnings
+  cargo check "$@"
+  cargo clippy "$@" -- --deny=warnings
 }
 cargo_test() {
   cargo_check --all-targets "$@"
-  cargo test --all "$@"
+  cargo test "$@"
 }
 
 cargo_test
@@ -44,7 +44,7 @@ cargo_test
 cargo_check --target=thumbv6m-none-eabi
 cargo_check --target=thumbv6m-none-eabi --no-default-features
 
-cargo +nightly fmt --all -- --check
+cargo +nightly fmt -- --check
 
 # Check docs.rs build
-env RUSTDOCFLAGS='--cfg=docsrs --deny=warnings' cargo +nightly doc --all --no-deps --all-features
+env RUSTDOCFLAGS='--cfg=docsrs --deny=warnings' cargo +nightly doc --no-deps --all-features

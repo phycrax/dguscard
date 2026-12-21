@@ -41,13 +41,8 @@ cargo_test() {
 
 cargo_test
 
-# The `std` example is host-only, so it is excluded from the no_std targets.
-cargo_check_embedded() {
-  cargo_check --exclude=std "$@"
-}
-
-cargo_check_embedded --target=thumbv6m-none-eabi
-cargo_check_embedded --target=thumbv6m-none-eabi --no-default-features
+cargo_check --target=thumbv6m-none-eabi
+cargo_check --target=thumbv6m-none-eabi --no-default-features
 
 cargo +nightly fmt --all -- --check
 
